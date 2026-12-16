@@ -1,0 +1,186 @@
+diff --git a/scripts/lib/memory-vault.js b/scripts/lib/memory-vault.js
+index 452db36..e77fcf1 100644
+--- a/scripts/lib/memory-vault.js
++++ b/scripts/lib/memory-vault.js
+@@ -621,7 +621,7 @@ function searchMemories(query, options = {}) {
+   const targetHarness = options.targetHarness
+     ? validateSlug(options.targetHarness, 'target harness')
+     : null;
+-  const limit = Math.max(1, Math.min(Number(options.limit) || 20, MAX_RESULTS));
++  const limit = Math.max(1, Number(options.limit) || 20);
+   const loaded = readMemoryFiles({ ...options, scopes: options.scopes || options.scope });
+ 
+   const results = loaded.entries
+diff --git a/scripts/memory-mcp.mjs b/scripts/memory-mcp.mjs
+index ea2fd57..62b7b34 100644
+--- a/scripts/memory-mcp.mjs
++++ b/scripts/memory-mcp.mjs
+@@ -109,7 +109,7 @@ const TOOL_DEFINITIONS = Object.freeze([
+           maxItems: MEMORY_KINDS.length,
+           uniqueItems: true,
+         },
+-        limit: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
++        limit: { type: 'integer', minimum: 1, default: 20 },
+       },
+     },
+   },
+diff --git a/skills/continuous-learning-v2/hooks/observe.sh b/skills/continuous-learning-v2/hooks/observe.sh
+index 512f082..9e5e030 100755
+--- a/skills/continuous-learning-v2/hooks/observe.sh
++++ b/skills/continuous-learning-v2/hooks/observe.sh
+@@ -517,7 +517,8 @@ observation = {
+     "tool": tool_name,
+     "session": session_id,
+     "project_id": os.environ.get("PROJECT_ID_ENV", "global"),
+-    "project_name": os.environ.get("PROJECT_NAME_ENV", "global")
++    "project_name": os.environ.get("PROJECT_NAME_ENV", "global"),
++    "harness": os.environ.get("ECC_HARNESS") or "unknown"
+ }
+ 
+ # Scrub secrets, including JSON-escaped quotes/backslashes in serialized tool I/O.
+@@ -651,7 +652,7 @@ raw = _SECRET_RE.sub(lambda m: m.group(1) + m.group(2) + (m.group(3) or "") + "[
+ raw = _SECRET_VALUE_RE.sub(lambda m: (m.group(2) or "") + "[REDACTED]", raw)
+ if len(raw_full) > 2000:
+     raw = _CUT_TAIL_RE.sub("[REDACTED]", raw)
+-print(json.dumps({"timestamp": os.environ["TIMESTAMP"], "event": "parse_error", "raw": raw}))
++print(json.dumps({"timestamp": os.environ["TIMESTAMP"], "event": "parse_error", "harness": os.environ.get("ECC_HARNESS") or "unknown", "raw": raw}))
+ ' >> "$OBSERVATIONS_FILE"
+   exit 0
+ fi
+diff --git a/tests/hooks/detect-project-cache.test.js b/tests/hooks/detect-project-cache.test.js
+index 6e799fb..2c50ca5 100644
+--- a/tests/hooks/detect-project-cache.test.js
++++ b/tests/hooks/detect-project-cache.test.js
+@@ -824,6 +824,43 @@ test('observe.sh keeps a payload cwd whose name contains a newline intact', () =
+   }
+ });
+ 
++test('observe.sh records harness from ECC_HARNESS and defaults to unknown', () => {
++  const tmp = createTempDir();
++  try {
++    const home = path.join(tmp, 'home');
++    fs.mkdirSync(home);
++    const repo = makeRepo(tmp, 'harness-test', 'https://github.com/example/harness.git');
++    const payload = JSON.stringify({
++      session_id: 'harness-session',
++      cwd: repo,
++      tool_name: 'Read',
++      tool_input: { file_path: 'README.md' }
++    });
++
++    runObserve(repo, home, payload, { ECC_HARNESS: undefined });
++    runObserve(repo, home, payload, { ECC_HARNESS: 'antigravity' });
++    runObserve(repo, home, payload, { ECC_HARNESS: 'omp' });
++    runObserve(repo, home, '{not-json', { ECC_HARNESS: 'antigravity' });
++
++    const projectsDir = path.join(homunculusDir(home), 'projects');
++    const [projectId] = fs.readdirSync(projectsDir);
++    const records = fs
++      .readFileSync(path.join(projectsDir, projectId, 'observations.jsonl'), 'utf8')
++      .split('\n')
++      .filter(Boolean)
++      .map((line) => JSON.parse(line));
++
++    assert.strictEqual(records.length, 4);
++    assert.strictEqual(records[0].harness, 'unknown');
++    assert.strictEqual(records[1].harness, 'antigravity');
++    assert.strictEqual(records[2].harness, 'omp');
++    assert.strictEqual(records[3].event, 'parse_error');
++    assert.strictEqual(records[3].harness, 'antigravity');
++  } finally {
++    cleanupDir(tmp);
++  }
++});
++
+ console.log(`\nPassed: ${passed}`);
+ console.log(`Failed: ${failed}`);
+ process.exit(failed > 0 ? 1 : 0);
+diff --git a/tests/lib/memory-vault.test.js b/tests/lib/memory-vault.test.js
+index d54c753..ebdbaf2 100644
+--- a/tests/lib/memory-vault.test.js
++++ b/tests/lib/memory-vault.test.js
+@@ -1049,6 +1049,41 @@ test('doctor enforces one aggregate scan-byte budget across a request', () => {
+   }
+ });
+ 
++test('searchMemories defaults to 20 results and honours explicit limits above 100', () => {
++  const fixture = createFixture();
++  const notes = path.join(fixture.roots.project, 'notes');
++  try {
++    fs.mkdirSync(notes, { recursive: true });
++    for (let index = 0; index < 120; index += 1) {
++      const id = `mem_limit_${String(index).padStart(4, '0')}`;
++      fs.writeFileSync(
++        path.join(notes, `${id}.md`),
++        serializeMemoryDocument(baseMemory({
++          id,
++          kind: 'note',
++          links: [],
++          body: `Searchable note ${index}`,
++        }))
++      );
++    }
++
++    const defaultSearch = searchMemories('', {
++      roots: fixture.roots,
++      scopes: ['project'],
++    });
++    assert.strictEqual(defaultSearch.results.length, 20);
++
++    const highLimitSearch = searchMemories('', {
++      roots: fixture.roots,
++      scopes: ['project'],
++      limit: 500,
++    });
++    assert.strictEqual(highLimitSearch.results.length, 120);
++  } finally {
++    fs.rmSync(fixture.root, { recursive: true, force: true });
++  }
++});
++
+ console.log(`\nResults: Passed: ${passed}, Failed: ${failed}`);
+ if (failed > 0) {
+   process.exit(1);
+diff --git a/tests/scripts/memory-mcp.test.js b/tests/scripts/memory-mcp.test.js
+index 36e068e..ed33ad8 100644
+--- a/tests/scripts/memory-mcp.test.js
++++ b/tests/scripts/memory-mcp.test.js
+@@ -981,6 +981,38 @@ async function main() {
+     });
+   });
+ 
++  await test('honours memory_search limit above MAX_RESULTS while keeping default 20', async () => {
++    await withClient(async (client, fixture) => {
++      const roots = resolveVaultRoots({
++        cwd: fixture.projectRoot,
++        env: fixture.env,
++      });
++      for (let index = 0; index < 110; index += 1) {
++        saveMemory({
++          title: `Limit note ${index}`,
++          body: `Body ${index}`,
++          targetHarnesses: ['claude'],
++        }, {
++          roots,
++          now: () => '2026-07-26T20:00:00.000Z',
++          idFactory: () => `mem_mcp_limit_${String(index).padStart(3, '0')}`,
++        });
++      }
++
++      const defaultRes = parseTextResult(await client.callTool({
++        name: 'memory_search',
++        arguments: { query: '' },
++      }));
++      assert.strictEqual(defaultRes.results.length, 20);
++
++      const explicitRes = parseTextResult(await client.callTool({
++        name: 'memory_search',
++        arguments: { query: '', limit: 150 },
++      }));
++      assert.strictEqual(explicitRes.results.length, 110);
++    });
++  });
++
+   console.log(`\nResults: Passed: ${passed}, Failed: ${failed}`);
+   if (failed > 0) {
+     process.exit(1);

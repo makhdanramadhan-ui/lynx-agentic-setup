@@ -1,0 +1,22 @@
+providers:
+  anthropic:
+    modelOverrides:
+      claude-haiku-5-5:
+        contextWindow: 1000000
+  openai-codex:
+    modelOverrides:
+      gpt-6-luna:
+        contextWindow: 1100000
+      gpt-6.2-sol:
+        contextWindow: 1100000
+  my-router:
+    baseUrl: http://127.0.0.1:20128/v1
+    api: openai-completions
+    apiKey: ${MY_ROUTER_API_KEY}
+    authHeader: true
+    discovery:
+      type: openai-models-list
+    modelOverrides:
+      my-combo:
+        contextWindow: 1000000
+        maxTokens: 16384

@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "ecc-memory": {
+      "command": "node",
+      "args": ["{{ECC_ROOT}}/scripts/memory-mcp.mjs"],
+      "env": {
+        "ECC_MEMORY_HARNESS": "omp",
+        "ECC_MEMORY_ALLOW_USER_SCOPE": "1"
+      }
+    },
+    "sculta": {
+      "command": "npx",
+      "args": ["-y", "-p", "sculta-3d", "sculta-mcp"]
+    }
+  }
+}

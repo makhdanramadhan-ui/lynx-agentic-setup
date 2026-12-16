@@ -1,0 +1,56 @@
+shellPath: C:\Program Files\Git\bin\bash.exe
+startup:
+  setupWizard: false
+async:
+  widgets: true
+modelRoles:
+  tiny: anthropic/claude-haiku-5-5:low
+  default: anthropic/claude-opus-5-5:medium
+  slow: openai-codex/gpt-6.2-sol:xhigh
+hideThinkingBlock: false
+task:
+  disabledAgents:
+    - reviewer
+    - scout
+    - seance
+    - security-reviewer
+    - sonic
+    - task
+memory:
+  backend: off
+autolearn:
+  enabled: false
+skills:
+  customDirectories:
+    - "{{HOME}}/.local/share/ecc-homunculus/evolved/skills"
+  manualSkills:
+    - "**"
+theme:
+  dark: opencode-dark
+statusLine:
+  preset: custom
+  showHookStatus: false
+  leftSegments:
+    - vim
+    - model
+    - mode
+    - status
+    - pr
+  sessionAccent: false
+title:
+  generator: tiny
+symbolPreset: unicode
+defaultThinkingLevel: high
+textVerbosity: low
+tier:
+  subagent: inherit
+retry:
+  fallbackRevertPolicy: cooldown-expiry
+magicKeywords:
+  enabled: true
+secrets:
+  enabled: on
+telemetry:
+  otlpExportEnabled: false
+display:
+  toolActivity: detailed
