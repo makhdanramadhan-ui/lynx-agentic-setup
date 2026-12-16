@@ -1,9 +1,0 @@
-{
-  "ecc": {
-    "SessionStart": [{ "type": "command", "command": "node \"{{OMP_AGENT}}/ecc/antigravity-hook.mjs\"", "timeout": 30 }],
-    "PreInvocation": [{ "type": "command", "command": "node \"{{OMP_AGENT}}/ecc/antigravity-hook.mjs\"", "timeout": 30 }],
-    "PreToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "node \"{{OMP_AGENT}}/ecc/antigravity-hook.mjs\"", "timeout": 30 }] }],
-    "PostToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "node \"{{OMP_AGENT}}/ecc/antigravity-hook.mjs\"", "timeout": 60 }] }],
-    "Stop": [{ "type": "command", "command": "node \"{{OMP_AGENT}}/ecc/antigravity-hook.mjs\"", "timeout": 300 }]
-  }
-}

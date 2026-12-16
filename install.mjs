@@ -1,19 +1,25 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { HARNESSES } from "./lib/harnesses.mjs";
+import { loadRoles } from "./lib/roles.mjs";
 
 const REPO = path.dirname(fileURLToPath(import.meta.url));
 const ECC_REPO = "https://github.com/affaan-m/ECC.git";
-const ECC_PATCH = path.join(REPO, "ecc", "ecc-memory-harness.patch");
+const BLOCK_BEGIN = "<!-- lynx-agentic:begin -->";
+const BLOCK_END = "<!-- lynx-agentic:end -->";
+const COPY_EXCLUDE = new Set([".git", "node_modules", "backups", "state", "skills-index.tsv"]);
 
 const { values: options } = parseArgs({
   options: {
+    harness: { type: "string", default: "detected" },
     home: { type: "string", default: homedir() },
     "ecc-root": { type: "string" },
+    "ecc-profile": { type: "string" },
     "skip-skills": { type: "boolean", default: false },
     "skip-ecc": { type: "boolean", default: false },
     "dry-run": { type: "boolean", default: false },
@@ -21,40 +27,23 @@ const { values: options } = parseArgs({
 });
 
 const home = path.resolve(options.home);
-const ompAgent = path.join(home, ".omp", "agent");
-const geminiConfig = path.join(home, ".gemini", "config");
+const lynxHome = path.join(home, ".lynx-agentic");
 const eccRoot = path.resolve(options["ecc-root"] ?? process.env.ECC_ROOT ?? path.join(home, "ECC"));
-const backupDir = path.join(ompAgent, "backups", `lynx-agentic-${new Date().toISOString().replace(/[:.]/g, "-")}`);
+const backupDir = path.join(lynxHome, "backups", new Date().toISOString().replace(/[:.]/g, "-"));
 const dryRun = options["dry-run"];
+const childEnv = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, ".codex"), ECC_ROOT: eccRoot, LYNX_AGENTIC_HOME: lynxHome };
+const config = JSON.parse(readFileSync(path.join(REPO, "lynx.config.json"), "utf8"));
 const slash = (p) => p.replaceAll("\\", "/");
-
-const MANAGED = [
-  ["rules/RULES.md", "RULES.md"],
-  ["rules/orchestrator.md", "orchestrator.md"],
-  ["rules/subagent-rules.md", "subagent-rules.md"],
-  ["agents", "agents"],
-  ["extensions", "extensions"],
-  ["scripts", "scripts"],
-  ["themes", "themes"],
-  ["qwen", "qwen"],
-];
-
-const TEMPLATES = [
-  ["omp/config.example.yml", path.join(ompAgent, "config.yml")],
-  ["omp/mcp.json", path.join(ompAgent, "mcp.json")],
-  ["antigravity/hooks.json", path.join(geminiConfig, "hooks.json")],
-  ["antigravity/mcp_config.json", path.join(geminiConfig, "mcp_config.json")],
-];
-
 const log = (message) => console.log(`${dryRun ? "[dry-run] " : ""}${message}`);
 
-const SHIMMED = new Set(["omp", "npx"]);
-const quoteArg = (arg) => (/[\s"]/.test(arg) ? `"${arg.replaceAll('"', '\\"')}"` : arg);
-
-function spawnCommand(command, args, options) {
-  if (process.platform !== "win32" || !SHIMMED.has(command)) return spawnSync(command, args, options);
-  return spawnSync([command, ...args].map(quoteArg).join(" "), { ...options, shell: true });
+function spawnCommand(command, args, options = {}) {
+  const base = { env: childEnv, encoding: "utf8", ...options };
+  if (process.platform !== "win32") return spawnSync(command, args, base);
+  const quoted = [command, ...args].map((arg) => (/[\s"&|<>^()]/.test(arg) ? `"${arg.replaceAll('"', '\\"')}"` : arg));
+  return spawnSync(quoted.join(" "), { ...base, shell: true });
 }
+
+const available = (command) => spawnCommand(command, ["--version"], { stdio: "ignore", timeout: 30_000 }).status === 0;
 
 function run(command, args, cwd) {
   log(`run ${command} ${args.join(" ")}`);
@@ -62,91 +51,182 @@ function run(command, args, cwd) {
   return spawnCommand(command, args, { cwd, stdio: "inherit" }).status ?? 1;
 }
 
-const available = (command) => spawnCommand(command, ["--version"], { stdio: "ignore" }).status === 0;
-
-function listFiles(source) {
-  if (!statSync(source).isDirectory()) return [""];
-  return readdirSync(source, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => path.relative(source, path.join(entry.parentPath, entry.name)));
-}
-
-function backupIfChanged(source, target) {
-  if (!existsSync(target) || readFileSync(source).equals(readFileSync(target))) return;
-  const backup = path.join(backupDir, path.relative(ompAgent, target));
-  log(`backup ${target} -> ${backup}`);
+function backup(target) {
+  if (!existsSync(target)) return;
+  const copy = path.join(backupDir, path.relative(home, target));
   if (dryRun) return;
-  mkdirSync(path.dirname(backup), { recursive: true });
-  cpSync(target, backup);
+  mkdirSync(path.dirname(copy), { recursive: true });
+  cpSync(target, copy);
 }
 
-function installManaged() {
-  for (const [from, to] of MANAGED) {
-    const source = path.join(REPO, from);
-    for (const relative of listFiles(source)) {
-      const file = path.join(source, relative);
-      const target = path.join(ompAgent, to, relative);
-      backupIfChanged(file, target);
-      log(`copy ${slash(path.join(from, relative))} -> ${target}`);
-      if (dryRun) continue;
-      mkdirSync(path.dirname(target), { recursive: true });
-      cpSync(file, target);
+function writeManaged(target, content) {
+  if (existsSync(target) && readFileSync(target, "utf8") === content) return;
+  log(`write ${target}`);
+  if (dryRun) return;
+  backup(target);
+  mkdirSync(path.dirname(target), { recursive: true });
+  writeFileSync(target, content, "utf8");
+}
+
+function writeBlock(target, block) {
+  const managed = `${BLOCK_BEGIN}\n${block.trim()}\n${BLOCK_END}`;
+  const current = existsSync(target) ? readFileSync(target, "utf8") : "";
+  const start = current.indexOf(BLOCK_BEGIN);
+  const end = current.indexOf(BLOCK_END);
+  const next = start >= 0 && end > start
+    ? `${current.slice(0, start)}${managed}${current.slice(end + BLOCK_END.length)}`
+    : `${current.trimEnd()}${current.trim() ? "\n\n" : ""}${managed}\n`;
+  writeManaged(target, next);
+}
+
+function updateJson(target, update) {
+  let data = {};
+  if (existsSync(target)) {
+    try {
+      data = JSON.parse(readFileSync(target, "utf8"));
+    } catch {
+      log(`skip ${target}: not plain JSON, add the entries by hand (see lynx.config.json)`);
+      return;
     }
   }
-  const eccTarget = path.join(ompAgent, "ecc");
-  for (const name of readdirSync(path.join(REPO, "ecc")).filter((file) => file.endsWith(".mjs"))) {
-    const file = path.join(REPO, "ecc", name);
-    backupIfChanged(file, path.join(eccTarget, name));
-    log(`copy ecc/${name} -> ${path.join(eccTarget, name)}`);
+  update(data);
+  writeManaged(target, `${JSON.stringify(data, null, 2)}\n`);
+}
+
+function fill(value, vars) {
+  if (typeof value === "string") return value.replace(/\{\{(\w+)\}\}/g, (_, key) => vars[key]);
+  if (Array.isArray(value)) return value.map((item) => fill(item, vars));
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, fill(item, vars)]));
+}
+
+function mcpServers(harness) {
+  return Object.entries(config.mcpServers).map(([name, server]) => {
+    const filled = fill(server, { ECC_ROOT: slash(eccRoot), HARNESS: harness });
+    const wrapped = process.platform === "win32" && filled.command === "npx" ? { ...filled, command: "cmd", args: ["/c", "npx", ...filled.args] } : filled;
+    return [name, wrapped];
+  });
+}
+
+function copyRepoToLynxHome() {
+  if (path.resolve(REPO) === path.resolve(lynxHome)) return;
+  log(`copy ${REPO} -> ${lynxHome}`);
+  if (dryRun) return;
+  cpSync(REPO, lynxHome, { recursive: true, force: true, filter: (source) => !COPY_EXCLUDE.has(path.basename(source)) });
+}
+
+function selectHarnesses() {
+  if (options.harness === "all") return config.harnesses;
+  if (options.harness !== "detected") {
+    const requested = options.harness.split(",").map((name) => name.trim());
+    const unknown = requested.filter((name) => !HARNESSES[name]);
+    if (unknown.length) throw new Error(`unknown harness: ${unknown.join(", ")}; choose from ${Object.keys(HARNESSES).join(", ")}`);
+    return requested;
+  }
+  return config.harnesses.filter((name) => existsSync(path.join(home, HARNESSES[name].home)) || available(HARNESSES[name].cli));
+}
+
+function rulesFor(harness) {
+  const rules = readFileSync(path.join(REPO, "core", "AGENTS.md"), "utf8").trim();
+  if (harness.rulesWithoutOrchestrator) return rules;
+  return `${rules}\n\n${readFileSync(path.join(REPO, "core", "orchestrator.md"), "utf8").trim()}`;
+}
+
+function installAgents(name, harness, roles) {
+  const models = config.models[name] ?? {};
+  for (const role of roles) {
+    const settings = { model: models[role.name] ?? models["*"], effort: config.roles[role.name]?.effort };
+    writeManaged(path.join(home, harness.agentsDir, harness.agentFile(role)), harness.renderAgent(role, settings));
+  }
+}
+
+function installMcp(name, harness) {
+  const servers = mcpServers(name);
+  if (harness.mcp.kind === "json") {
+    updateJson(path.join(home, harness.mcp.file), (data) => {
+      data[harness.mcp.key] ??= {};
+      for (const [server, spec] of servers) data[harness.mcp.key][server] = harness.mcp.shape(spec);
+    });
+    return;
+  }
+  if (!available(harness.cli)) return log(`${harness.label}: \`${harness.cli}\` not found, MCP servers not registered`);
+  for (const [server, spec] of servers) {
+    const status = run(harness.cli, harness.mcp.args(server, spec));
+    if (status !== 0) log(`${harness.label}: ${server} not added (it may already exist)`);
+  }
+}
+
+function installAntigravityExtras() {
+  const hooks = JSON.parse(fill(readFileSync(path.join(REPO, "integrations", "memory-hooks", "antigravity-hooks.json"), "utf8"), { HOOKS_DIR: slash(path.join(lynxHome, "integrations", "memory-hooks")) }));
+  updateJson(path.join(home, ".gemini", "config", "hooks.json"), (data) => Object.assign(data, hooks));
+  const evolved = slash(path.join(home, ".local", "share", "ecc-homunculus", "evolved", "skills"));
+  updateJson(path.join(home, ".gemini", "config", "skills.json"), (data) => {
+    data.entries ??= [];
+    if (!data.entries.some((entry) => entry.path === evolved)) data.entries.push({ path: evolved });
+  });
+}
+
+function installOmpExtras() {
+  const ompAgent = path.join(home, ".omp", "agent");
+  const copies = [
+    [path.join(REPO, "integrations", "omp", "extensions"), path.join(ompAgent, "extensions")],
+    [path.join(REPO, "integrations", "omp", "themes"), path.join(ompAgent, "themes")],
+    [path.join(REPO, "integrations", "memory-hooks"), path.join(ompAgent, "ecc")],
+  ];
+  for (const [from, to] of copies) {
+    log(`copy ${from} -> ${to}`);
     if (dryRun) continue;
-    mkdirSync(eccTarget, { recursive: true });
-    cpSync(file, path.join(eccTarget, name));
+    cpSync(from, to, { recursive: true, force: true });
+  }
+  const configTarget = path.join(ompAgent, "config.yml");
+  if (existsSync(configTarget)) return log(`keep existing ${configTarget} (compare with integrations/omp/config.example.yml)`);
+  writeManaged(configTarget, fill(readFileSync(path.join(REPO, "integrations", "omp", "config.example.yml"), "utf8"), { HOME: slash(home) }));
+}
+
+const EXTRAS = { antigravity: installAntigravityExtras, omp: installOmpExtras };
+
+function installEcc(selected) {
+  const patch = path.join(REPO, "integrations", "memory-hooks", "ecc-memory-harness.patch");
+  if (!existsSync(eccRoot) && run("git", ["clone", "--depth", "1", ECC_REPO, eccRoot]) !== 0) throw new Error(`git clone ${ECC_REPO} failed`);
+  if (existsSync(eccRoot)) {
+    const applied = spawnSync("git", ["apply", "--reverse", "--check", patch], { cwd: eccRoot, stdio: "ignore" }).status === 0;
+    const applies = !applied && spawnSync("git", ["apply", "--check", patch], { cwd: eccRoot, stdio: "ignore" }).status === 0;
+    if (applies) run("git", ["apply", patch], eccRoot);
+    else log(applied ? "ECC memory patch already applied" : "ECC memory patch does not apply to this ECC revision; skipped");
+  }
+  if (selected.includes("omp") && available("omp")) run("omp", ["plugin", "install", "ecc-universal"]);
+  const profile = options["ecc-profile"];
+  if (!profile) return;
+  for (const name of selected) {
+    const target = HARNESSES[name].eccTarget;
+    if (target) run(process.execPath, [path.join(eccRoot, "scripts", "install-apply.js"), "--target", target, "--profile", profile, "--enable-hooks"], eccRoot);
   }
 }
 
-function installTemplates() {
-  const values = { HOME: slash(home), OMP_AGENT: slash(ompAgent), ECC_ROOT: slash(eccRoot) };
-  for (const [from, target] of TEMPLATES) {
-    if (existsSync(target)) {
-      log(`keep existing ${target} (compare with ${from})`);
-      continue;
-    }
-    const content = readFileSync(path.join(REPO, from), "utf8").replace(/\{\{(\w+)\}\}/g, (_, key) => values[key]);
-    log(`write ${target}`);
-    if (dryRun) continue;
-    mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, content, "utf8");
-  }
-}
-
-function installEcc() {
-  if (!existsSync(eccRoot) && run("git", ["clone", "--depth", "1", ECC_REPO, eccRoot]) !== 0) {
-    throw new Error(`git clone ${ECC_REPO} failed`);
-  }
-  if (dryRun && !existsSync(eccRoot)) return log(`apply ${ECC_PATCH} in ${eccRoot}`);
-  const applied = spawnSync("git", ["apply", "--reverse", "--check", ECC_PATCH], { cwd: eccRoot, stdio: "ignore" }).status === 0;
-  if (applied) return log("ECC memory patch already applied");
-  if (spawnSync("git", ["apply", "--check", ECC_PATCH], { cwd: eccRoot, stdio: "ignore" }).status !== 0) {
-    return log("ECC memory patch does not apply to this ECC revision; skipped (upstream may already include it)");
-  }
-  run("git", ["apply", ECC_PATCH], eccRoot);
-}
-
-function installEccPlugin() {
-  if (available("omp")) run("omp", ["plugin", "install", "ecc-universal"]);
-  else log("omp not found: install Oh My Pi, then run `omp plugin install ecc-universal`");
-}
-
-installManaged();
-installTemplates();
-if (!options["skip-ecc"]) {
-  installEcc();
-  installEccPlugin();
-}
-if (!options["skip-skills"]) {
-  const args = [path.join(REPO, "skills", "install-skills.mjs"), "--home", home, ...(dryRun ? ["--dry-run"] : [])];
-  const status = spawnSync(process.execPath, args, { stdio: "inherit" }).status ?? 1;
+function installSkills(selected) {
+  const agents = selected.map((name) => HARNESSES[name].skillsAgent).filter(Boolean);
+  const args = [path.join(REPO, "skills", "install-skills.mjs"), "--home", home, ...agents.flatMap((agent) => ["--agent", agent]), ...(dryRun ? ["--dry-run"] : [])];
+  const status = spawnSync(process.execPath, args, { stdio: "inherit", env: childEnv }).status ?? 1;
   if (status !== 0) process.exitCode = status;
 }
-if (home === homedir() && available("omp")) run(process.execPath, [path.join(ompAgent, "scripts", "skills-index.mjs")]);
+
+const selected = selectHarnesses();
+if (!selected.length) throw new Error("no supported harness found; pass --harness <name> or --harness all");
+log(`harnesses: ${selected.join(", ")}`);
+
+copyRepoToLynxHome();
+const roles = loadRoles(REPO);
+const writtenRules = new Set();
+for (const name of selected) {
+  const harness = HARNESSES[name];
+  if (harness.rules && !writtenRules.has(harness.rules)) {
+    writeBlock(path.join(home, harness.rules), rulesFor(harness));
+    writtenRules.add(harness.rules);
+  }
+  installAgents(name, harness, roles);
+  installMcp(name, harness);
+  EXTRAS[name]?.();
+}
+if (!options["skip-ecc"]) installEcc(selected);
+if (!options["skip-skills"]) installSkills(selected);
+if (!dryRun) spawnSync(process.execPath, [path.join(lynxHome, "bin", "skills-index.mjs")], { stdio: "inherit", env: childEnv });
 log(existsSync(backupDir) ? `replaced files were backed up to ${backupDir}` : "no existing files were replaced");

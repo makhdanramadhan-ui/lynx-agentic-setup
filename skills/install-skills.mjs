@@ -14,6 +14,7 @@ const { values: options } = parseArgs({
   options: {
     home: { type: "string", default: homedir() },
     source: { type: "string", multiple: true },
+    agent: { type: "string", multiple: true },
     "dry-run": { type: "boolean", default: false },
   },
 });
@@ -48,12 +49,13 @@ function installVendored() {
 }
 
 function installFromGitHub(source, names) {
-  const args = ["-y", "skills", "add", source, "-g", "-y", "--no-telemetry", "-s", ...names];
+  const agents = options.agent?.length ? ["-a", ...options.agent] : [];
+  const args = ["-y", "skills", "add", source, "-g", "-y", "--no-telemetry", ...agents, "-s", ...names];
   log(`npx ${args.join(" ")}`);
   if (dryRun) return true;
   const env = { ...process.env, HOME: home, USERPROFILE: home };
-  const options = { stdio: "inherit", env };
-  const result = process.platform === "win32" ? spawnSync(`npx ${args.join(" ")}`, { ...options, shell: true }) : spawnSync("npx", args, options);
+  const spawnOptions = { stdio: "inherit", env };
+  const result = process.platform === "win32" ? spawnSync(`npx ${args.join(" ")}`, { ...spawnOptions, shell: true }) : spawnSync("npx", args, spawnOptions);
   return result.status === 0;
 }
 
