@@ -18,12 +18,14 @@ This is how I run it every day. You can pick any other combination.
 flowchart LR
   U["Me"] --> O["OMP orchestrator<br/>Claude Opus 5.5 (medium)"]
   O -- "dispatch.mjs --runtime t3" --> T["T3 Code"]
-  T --> W["worker"]
-  T --> B["backend-dev"]
-  T --> F["frontend-dev"]
-  T --> R["researcher"]
-  T --> Wr["writer"]
-  W & B & F & R & Wr -. "Gemini on Antigravity" .-> T
+  subgraph G["Subagents: Gemini on Antigravity"]
+    W["worker"]
+    B["backend-dev"]
+    F["frontend-dev"]
+    R["researcher"]
+    Wr["writer"]
+  end
+  T --> G
   T -- "final reply" --> O
 ```
 
