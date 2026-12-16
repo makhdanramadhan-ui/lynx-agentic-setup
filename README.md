@@ -1,6 +1,6 @@
 # LyNx Agentic Setup
 
-One agent setup that works in any coding harness: the same global rules, the same five role agents, the same shared memory, the same MCP tools, and the same 300+ skills. Supported harnesses are Claude Code, Codex, Gemini CLI, Antigravity, OpenCode, Cursor, Qwen Code, and Oh My Pi; you choose which ones get it. Any installed harness can lead, and any installed harness can run a subagent for another one.
+One agent setup that works in any coding harness: the same global rules, the same five role agents, the same shared memory, the same MCP tools, and the same 300+ skills. It supports 16 harnesses (Claude Code, Codex, Gemini CLI, Antigravity, OpenCode, Cursor, Qwen Code, Oh My Pi, GitHub Copilot CLI, Kiro CLI, Factory Droid, Pi, Hermes Agent, OpenClaw, Amp, and Goose), and you choose which ones get it. Any installed harness can lead, and any installed harness can run a subagent for another one.
 
 The source of truth lives in plain Markdown and one JSON file. The installer renders it into each harness's native format, so nothing is maintained twice.
 
@@ -14,70 +14,46 @@ This is how I run it every day. You can pick any other combination.
 - **Orchestrator:** Claude Opus 5.5 at medium effort. It plans, delegates, reviews, and verifies, and does little implementation itself.
 - **Subagents:** the five roles run as Gemini models on Antigravity through T3 Code (`dispatch.mjs --runtime t3`). Each task becomes a visible T3 Code thread, rotating across Antigravity accounts, with a stall watchdog.
 
-```mermaid
-flowchart LR
-  U["Me"] --> O["OMP orchestrator<br/>Claude Opus 5.5 (medium)"]
-  O -- "dispatch.mjs --runtime t3" --> T["T3 Code"]
-  subgraph G["Subagents: Gemini on Antigravity"]
-    W["worker"]
-    B["backend-dev"]
-    F["frontend-dev"]
-    R["researcher"]
-    Wr["writer"]
-  end
-  T --> G
-  T -- "final reply" --> O
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/daily-setup-dark.svg">
+  <img alt="My daily setup: an OMP orchestrator on Claude Opus 5.5 hands each role to a Gemini subagent on Antigravity through T3 Code" src="docs/daily-setup-light.svg" width="100%">
+</picture>
 
 ## How it works
 
-```mermaid
-flowchart LR
-  subgraph Source["Source of truth (~/.lynx-agentic)"]
-    R["core/ rules"]
-    A["roles/ 5 agents"]
-    C["lynx.config.json"]
-    S["skills manifest"]
-  end
-  I(["install.mjs"])
-  Source --> I
-  I --> H1["Claude Code"]
-  I --> H2["Codex"]
-  I --> H3["Gemini CLI"]
-  I --> H4["Antigravity"]
-  I --> H5["OpenCode"]
-  I --> H6["Cursor"]
-  I --> H7["Qwen Code"]
-  I --> H8["Oh My Pi"]
-  D(["bin/dispatch.mjs"])
-  H1 -. "cross-harness subagent" .-> D
-  H8 -. "cross-harness subagent" .-> D
-  D --> H2
-  D --> H4
-  M[("ECC memory MCP")]
-  H1 --- M
-  H4 --- M
-  H8 --- M
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/how-it-works-dark.svg">
+  <img alt="How it works: one source of truth, rendered by install.mjs into the harnesses you pick, sharing memory, skills, and dispatch" src="docs/how-it-works-light.svg" width="100%">
+</picture>
 
 1. **Rules.** `core/AGENTS.md` (global rules) and `core/orchestrator.md` (how to lead a team) are written into each harness's global instruction file inside a managed block, so your own content in that file is kept.
-2. **Role agents.** `worker`, `backend-dev`, `frontend-dev`, `researcher`, and `writer` are rendered as native subagents for every harness you install, each with `core/subagent-rules.md` appended. Any orchestrator calls them with its own subagent tool.
+2. **Role agents.** `worker`, `backend-dev`, `frontend-dev`, `researcher`, and `writer` are rendered as native subagents for every installed harness that supports named custom subagents, each with `core/subagent-rules.md` appended. Harnesses without them (Pi, Hermes Agent, OpenClaw, Amp, Goose) reach the same roles through dispatch.
 3. **Cross-harness dispatch.** `bin/dispatch.mjs` runs a role headlessly on another harness, for example a Claude Code session handing a task to Antigravity or Codex. When a runtime fails with a quota, rate-limit, or login error, the next runtime in the chain takes over.
 4. **Memory.** The `ecc-memory` MCP server is registered in every installed harness, so a fact saved in one is found in all the others. On OMP and Antigravity, hooks also inject relevant memories and matching skills into each prompt and grow new skills from repeated work.
 5. **Skills.** Every skill in `skills/manifest.tsv` is installed for each selected harness through the [`skills`](https://skills.sh) CLI, and `bin/skills-index.mjs` builds one searchable index across all skill folders.
 
 ## Supported harnesses
 
-| Harness | Global rules | Role agents | MCP servers |
-|---|---|---|---|
-| Claude Code | `~/.claude/CLAUDE.md` | `~/.claude/agents/*.md` | `claude mcp add -s user` |
-| Codex | `~/.codex/AGENTS.md` | `~/.codex/agents/*.toml` | `codex mcp add` |
-| Gemini CLI | `~/.gemini/GEMINI.md` | `~/.gemini/agents/*.md` | `~/.gemini/settings.json` |
-| Antigravity (app and `agy`) | `~/.gemini/GEMINI.md` | `~/.gemini/config/agents/*.md` | `~/.gemini/config/mcp_config.json` |
-| OpenCode | `~/.config/opencode/AGENTS.md` | `~/.config/opencode/agents/*.md` | `~/.config/opencode/opencode.json` |
-| Cursor | User Rules in settings (no global file) | `~/.cursor/agents/*.md` | `~/.cursor/mcp.json` |
-| Qwen Code | `~/.qwen/QWEN.md` | `~/.qwen/agents/*.md` | `~/.qwen/settings.json` |
-| Oh My Pi | `~/.omp/agent/RULES.md` | `~/.omp/agent/agents/*.md` | `~/.omp/agent/mcp.json` |
+| Harness | `--harness` | Global rules | Role agents | MCP servers |
+|---|---|---|---|---|
+| Claude Code | `claude` | `~/.claude/CLAUDE.md` | `~/.claude/agents/` | `claude mcp add -s user` |
+| Codex | `codex` | `~/.codex/AGENTS.md` | `~/.codex/agents/*.toml` | `codex mcp add` |
+| Gemini CLI | `gemini` | `~/.gemini/GEMINI.md` | `~/.gemini/agents/` | `~/.gemini/settings.json` |
+| Antigravity | `antigravity` | `~/.gemini/GEMINI.md` | `~/.gemini/config/agents/` | `~/.gemini/config/mcp_config.json` |
+| OpenCode | `opencode` | `~/.config/opencode/AGENTS.md` | `~/.config/opencode/agents/` | `~/.config/opencode/opencode.json` |
+| Cursor | `cursor` | User Rules in settings | `~/.cursor/agents/` | `~/.cursor/mcp.json` |
+| Qwen Code | `qwen` | `~/.qwen/QWEN.md` | `~/.qwen/agents/` | `~/.qwen/settings.json` |
+| Oh My Pi | `omp` | `~/.omp/agent/RULES.md` | `~/.omp/agent/agents/` | `~/.omp/agent/mcp.json` |
+| GitHub Copilot CLI | `copilot` | `~/.copilot/copilot-instructions.md` | `~/.copilot/agents/*.agent.md` | `~/.copilot/mcp-config.json` |
+| Kiro CLI | `kiro` | `~/.kiro/steering/lynx-agentic.md` | `~/.kiro/agents/` | `~/.kiro/settings/mcp.json` |
+| Factory Droid | `droid` | `~/.factory/AGENTS.md` | `~/.factory/droids/` | `~/.factory/mcp.json` |
+| Pi | `pi` | `~/.pi/agent/AGENTS.md` | via dispatch | `~/.pi/agent/mcp.json` |
+| Hermes Agent | `hermes` | `~/.hermes/SOUL.md` | via dispatch | `~/.hermes/config.yaml` (`mcp_servers`) |
+| OpenClaw | `openclaw` | `~/.openclaw/workspace/AGENTS.md` | via dispatch | `openclaw mcp set` |
+| Amp | `amp` | `~/.config/amp/AGENTS.md` | via dispatch | `~/.config/amp/settings.json` (`amp.mcpServers`) |
+| Goose | `goose` | `~/.config/goose/.goosehints` | via dispatch | `~/.config/goose/config.yaml` (`extensions`) |
+
+On Windows, Goose uses `%APPDATA%\Block\goose\config\` instead of `~/.config/goose/`. YAML configs are merged line by line: missing entries are added under the key, and other content is left as it is.
 
 Oh My Pi also gets the mode switch (`Alt+Shift+P` cycles default, plan, and orchestrator) and the memory bridge from `integrations/omp`. Antigravity also gets the memory hooks from `integrations/memory-hooks`.
 
@@ -133,6 +109,14 @@ node ~/.lynx-agentic/bin/dispatch.mjs <role> <project-dir> <task-file> [--runtim
 | `gemini` | `gemini --yolo -p` |
 | `qwen` | `qwen --yolo -p` |
 | `omp` | `omp -p --append-system-prompt <role file>` |
+| `pi` | `pi -p --no-session` (read-only tools for `researcher`) |
+| `hermes` | `hermes chat --oneshot --quiet --yolo -q` |
+| `openclaw` | `openclaw agent exec --cwd <dir>` |
+| `copilot` | `copilot -p -s --agent <role> --allow-all-tools --no-ask-user` |
+| `amp` | `amp -x` |
+| `kiro` | `kiro-cli chat --no-interactive --trust-all-tools --agent <role>` |
+| `droid` | `droid exec --cwd <dir> --auto medium` (read-only for `researcher`) |
+| `goose` | `goose run --no-session --quiet -t` |
 | `t3` | `integrations/t3/t3-dispatch.mjs`: a visible T3 Code thread with Antigravity account rotation and a stall watchdog |
 
 Only harnesses you installed can run a role (plus `t3`, which needs no native agents). Without `--runtime`, the chain in `lynx.config.json` (`dispatch.runtimes`, or `roles.<role>.runtimes`) is tried in order, skipping harnesses you did not install. The subagent's reply streams to stdout, so an orchestrator can run several dispatch jobs in parallel as background commands.

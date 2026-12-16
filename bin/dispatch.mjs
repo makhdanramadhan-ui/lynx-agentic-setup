@@ -25,6 +25,14 @@ const RUNTIMES = {
   gemini: { cli: "gemini", args: ({ prompt, model }) => ["--yolo", ...(model ? ["-m", model] : []), "-p", prompt] },
   qwen: { cli: "qwen", args: ({ prompt, model }) => ["--yolo", ...(model ? ["-m", model] : []), "-p", prompt] },
   omp: { cli: "omp", args: ({ dir, roleFile, prompt, model }) => ["-p", "--cwd", dir, "--append-system-prompt", roleFile, ...(model ? ["--model", model] : []), prompt] },
+  pi: { cli: "pi", args: ({ prompt, model, readonly }) => ["-p", "--no-session", ...(readonly ? ["--tools", "read,grep,find,ls"] : []), ...(model ? ["--model", model] : []), prompt] },
+  hermes: { cli: "hermes", args: ({ prompt, model }) => ["chat", "--oneshot", "--quiet", "--yolo", ...(model ? ["--model", model] : []), "-q", prompt] },
+  openclaw: { cli: "openclaw", args: ({ dir, prompt, model }) => ["agent", "exec", "--cwd", dir, ...(model ? ["--model", model] : []), prompt] },
+  copilot: { cli: "copilot", args: ({ role, prompt, model, taskFile }) => ["-p", prompt, "-s", "--agent", role, "--allow-all-tools", "--no-ask-user", "--add-dir", LYNX_HOME, "--add-dir", path.dirname(taskFile), ...(model ? ["--model", model] : [])] },
+  amp: { cli: "amp", args: ({ prompt }) => ["-x", prompt] },
+  kiro: { cli: "kiro-cli", args: ({ role, prompt, model }) => ["chat", "--no-interactive", "--trust-all-tools", "--agent", role, ...(model ? ["--model", model] : []), prompt] },
+  droid: { cli: "droid", args: ({ dir, prompt, model, readonly }) => ["exec", "--cwd", dir, ...(readonly ? [] : ["--auto", "medium"]), ...(model ? ["-m", model] : []), prompt] },
+  goose: { cli: "goose", args: ({ prompt, model }) => ["run", "--no-session", "--quiet", ...(model ? ["--model", model] : []), "-t", prompt] },
   t3: { cli: "t3", command: ({ role, dir, taskFile }) => [process.execPath, [path.join(LYNX_HOME, "integrations", "t3", "t3-dispatch.mjs"), role, dir, taskFile]] },
 };
 
@@ -59,6 +67,11 @@ function commandLine(command, args) {
   return { command: quoted.join(" "), args: [], shell: true };
 }
 
+function killTree(child) {
+  if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+  else child.kill();
+}
+
 function available(cli) {
   const probe = process.platform === "win32" ? spawnSync("where.exe", [cli], { stdio: "ignore" }) : spawnSync("which", [cli], { stdio: "ignore" });
   return probe.status === 0;
@@ -90,7 +103,7 @@ function runOnce(runtime) {
   return new Promise((resolve) => {
     const child = spawn(line.command, line.args, { cwd: dir, shell: line.shell, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env: { ...process.env, LYNX_AGENTIC_HOME: LYNX_HOME } });
     let output = "";
-    const timer = setTimeout(() => child.kill(), CONFIG.dispatch.timeoutMinutes * 60_000);
+    const timer = setTimeout(() => killTree(child), CONFIG.dispatch.timeoutMinutes * 60_000);
     for (const [stream, sink] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {
       stream.on("data", (chunk) => {
         output += chunk;

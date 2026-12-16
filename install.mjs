@@ -32,7 +32,25 @@ const lynxHome = path.join(home, ".lynx-agentic");
 const eccRoot = path.resolve(options["ecc-root"] ?? process.env.ECC_ROOT ?? path.join(home, "ECC"));
 const backupDir = path.join(lynxHome, "backups", new Date().toISOString().replace(/[:.]/g, "-"));
 const dryRun = options["dry-run"];
-const childEnv = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: path.join(home, ".codex"), ECC_ROOT: eccRoot, LYNX_AGENTIC_HOME: lynxHome };
+const HOME_OVERRIDES = [
+  ["CLAUDE_CONFIG_DIR", ".claude"],
+  ["CODEX_HOME", ".codex"],
+  ["HERMES_HOME", ".hermes"],
+  ["OPENCLAW_STATE_DIR", ".openclaw"],
+  ["PI_CODING_AGENT_DIR", ".pi/agent"],
+];
+const customHome = home !== path.resolve(homedir());
+const childEnv = {
+  ...process.env,
+  ...(customHome && { HOME: home, USERPROFILE: home, ...Object.fromEntries(HOME_OVERRIDES.map(([env, dir]) => [env, path.join(home, dir)])) }),
+  ECC_ROOT: eccRoot,
+  LYNX_AGENTIC_HOME: lynxHome,
+};
+
+function homePath(relative) {
+  const override = HOME_OVERRIDES.find(([env, dir]) => childEnv[env] && (relative === dir || relative.startsWith(`${dir}/`)));
+  return override ? path.join(childEnv[override[0]], relative.slice(override[1].length)) : path.join(home, relative);
+}
 const config = JSON.parse(readFileSync(path.join(REPO, "lynx.config.json"), "utf8"));
 const slash = (p) => p.replaceAll("\\", "/");
 const log = (message) => console.log(`${dryRun ? "[dry-run] " : ""}${message}`);
@@ -59,7 +77,9 @@ function run(command, args, cwd) {
 
 function backup(target) {
   if (!existsSync(target)) return;
-  const copy = path.join(backupDir, path.relative(home, target));
+  const relative = path.relative(home, target);
+  const outside = relative.startsWith("..") || path.isAbsolute(relative);
+  const copy = path.join(backupDir, outside ? path.join("external", target.replace(/^([A-Za-z]):/, "$1")) : relative);
   if (dryRun) return;
   mkdirSync(path.dirname(copy), { recursive: true });
   cpSync(target, copy);
@@ -99,6 +119,38 @@ function updateJson(target, update) {
   writeManaged(target, `${JSON.stringify(data, null, 2)}\n`);
 }
 
+function updateYamlMap(target, key, entries) {
+  const lines = existsSync(target) ? readFileSync(target, "utf8").replace(/\r\n/g, "\n").replace(/\n+$/, "").split("\n") : [];
+  const keyPattern = new RegExp(`^${key}:\\s*(\\{\\s*\\})?\\s*(#.*)?$`);
+  let start = lines.findIndex((line) => keyPattern.test(line));
+  if (start < 0) {
+    if (lines.some((line) => line.startsWith(`${key}:`))) {
+      log(`skip ${target}: \`${key}\` is not a block mapping, add the entries by hand (see lynx.config.json)`);
+      return;
+    }
+    if (lines.length) lines.push("");
+    lines.push(`${key}:`);
+    start = lines.length - 1;
+  } else {
+    lines[start] = `${key}:`;
+  }
+  const blockEnd = () => {
+    let end = lines.findIndex((line, index) => index > start && /^\S/.test(line));
+    if (end < 0) end = lines.length;
+    while (end > start + 1 && !lines[end - 1].trim()) end -= 1;
+    return end;
+  };
+  const indent = lines.slice(start + 1, blockEnd()).find((line) => line.trim() && !line.trim().startsWith("#"))?.match(/^\s+/)[0] ?? "  ";
+  for (const [name, value] of entries) {
+    const entry = `${indent}${name}: ${JSON.stringify(value)}`;
+    const existing = lines.findIndex((line, index) => index > start && index < blockEnd() && line.startsWith(`${indent}${name}:`));
+    if (existing < 0) lines.splice(blockEnd(), 0, entry);
+    else if (lines[existing].slice(indent.length + name.length + 1).trim().startsWith("{")) lines[existing] = entry;
+    else log(`${target}: \`${name}\` already defined, left unchanged`);
+  }
+  writeManaged(target, `${lines.join("\n")}\n`);
+}
+
 function fill(value, vars) {
   if (typeof value === "string") return value.replace(/\{\{(\w+)\}\}/g, (_, key) => vars[key]);
   if (Array.isArray(value)) return value.map((item) => fill(item, vars));
@@ -134,7 +186,7 @@ function parseHarnesses(answer) {
 }
 
 async function askHarnesses() {
-  const found = (name) => existsSync(path.join(home, HARNESSES[name].home)) || available(HARNESSES[name].cli);
+  const found = (name) => existsSync(homePath(HARNESSES[name].home)) || available(HARNESSES[name].cli);
   console.log("Which harnesses should get the setup?");
   HARNESS_NAMES.forEach((name, index) => console.log(`  ${index + 1}. ${HARNESSES[name].label} (${name})${found(name) ? "  [found on this machine]" : ""}`));
   const prompt = createInterface({ input: process.stdin, output: process.stdout });
@@ -161,20 +213,25 @@ function rulesFor(harness) {
 }
 
 function installAgents(name, harness, roles) {
+  if (!harness.agentsDir) return;
   const models = config.models[name] ?? {};
   for (const role of roles) {
     const settings = { model: models[role.name] ?? models["*"], effort: config.roles[role.name]?.effort };
-    writeManaged(path.join(home, harness.agentsDir, harness.agentFile(role)), harness.renderAgent(role, settings));
+    writeManaged(path.join(homePath(harness.agentsDir), harness.agentFile(role)), harness.renderAgent(role, settings));
   }
 }
 
 function installMcp(name, harness) {
   const servers = mcpServers(name);
   if (harness.mcp.kind === "json") {
-    updateJson(path.join(home, harness.mcp.file), (data) => {
+    updateJson(homePath(harness.mcp.file), (data) => {
       data[harness.mcp.key] ??= {};
       for (const [server, spec] of servers) data[harness.mcp.key][server] = harness.mcp.shape(spec);
     });
+    return;
+  }
+  if (harness.mcp.kind === "yaml") {
+    updateYamlMap(homePath(harness.mcp.file), harness.mcp.key, servers.map(([server, spec]) => [server, harness.mcp.shape(spec, server)]));
     return;
   }
   if (!available(harness.cli)) return log(`${harness.label}: \`${harness.cli}\` not found, MCP servers not registered`);
@@ -248,7 +305,7 @@ const writtenRules = new Set();
 for (const name of selected) {
   const harness = HARNESSES[name];
   if (harness.rules && !writtenRules.has(harness.rules)) {
-    writeBlock(path.join(home, harness.rules), rulesFor(harness));
+    writeBlock(homePath(harness.rules), rulesFor(harness));
     writtenRules.add(harness.rules);
   }
   installAgents(name, harness, roles);

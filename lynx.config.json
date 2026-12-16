@@ -7,7 +7,15 @@
       "opencode",
       "gemini",
       "qwen",
-      "omp"
+      "omp",
+      "copilot",
+      "kiro",
+      "droid",
+      "pi",
+      "hermes",
+      "openclaw",
+      "amp",
+      "goose"
     ],
     "timeoutMinutes": 45
   },

@@ -1,6 +1,6 @@
 # Global rules
 
-Loaded by every agent in every harness. The installer writes this file to each harness's global instruction file (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `QWEN.md`, or `RULES.md`). `orchestrator.md` adds rules for orchestration; `subagent-rules.md` is appended to every role agent.
+Loaded by every agent in every harness. The installer writes this file to each installed harness's global instruction file (for example `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `SOUL.md`, `copilot-instructions.md`, or `RULES.md`). `orchestrator.md` adds rules for orchestration; `subagent-rules.md` is appended to every role agent.
 
 ## 1. Autonomy
 - Act on verified routine fixes and deploys unless the change is local-only. Stop only for user input, external prerequisites, architecture choices, or irreversible actions.
