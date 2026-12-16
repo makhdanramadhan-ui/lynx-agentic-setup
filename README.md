@@ -6,6 +6,27 @@ The source of truth lives in plain Markdown and one JSON file. The installer ren
 
 Personal memory, project-specific rules, credentials, machine paths, and session history are deliberately excluded.
 
+## My daily setup
+
+This is how I run it every day. You can pick any other combination.
+
+- **Main harness:** [Oh My Pi](https://github.com/can1357/oh-my-pi) (`--harness omp`).
+- **Orchestrator:** Claude Opus 5.5 at medium effort. It plans, delegates, reviews, and verifies, and does little implementation itself.
+- **Subagents:** the five roles run as Gemini models on Antigravity through T3 Code (`dispatch.mjs --runtime t3`). Each task becomes a visible T3 Code thread, rotating across Antigravity accounts, with a stall watchdog.
+
+```mermaid
+flowchart LR
+  U["Me"] --> O["OMP orchestrator<br/>Claude Opus 5.5 (medium)"]
+  O -- "dispatch.mjs --runtime t3" --> T["T3 Code"]
+  T --> W["worker"]
+  T --> B["backend-dev"]
+  T --> F["frontend-dev"]
+  T --> R["researcher"]
+  T --> Wr["writer"]
+  W & B & F & R & Wr -. "Gemini on Antigravity" .-> T
+  T -- "final reply" --> O
+```
+
 ## How it works
 
 ```mermaid
