@@ -1,2 +1,6 @@
 node_modules/
 .DS_Store
+installed.json
+backups/
+state/
+skills-index.tsv

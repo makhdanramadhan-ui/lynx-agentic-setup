@@ -1,15 +1,32 @@
 {
-  "harnesses": ["claude", "codex", "gemini", "antigravity", "opencode", "cursor", "qwen", "omp"],
   "dispatch": {
-    "runtimes": ["antigravity", "codex", "claude", "opencode", "gemini", "qwen", "omp"],
+    "runtimes": [
+      "antigravity",
+      "codex",
+      "claude",
+      "opencode",
+      "gemini",
+      "qwen",
+      "omp"
+    ],
     "timeoutMinutes": 45
   },
   "roles": {
-    "worker": { "effort": "medium" },
-    "backend-dev": { "effort": "medium" },
-    "frontend-dev": { "effort": "medium" },
-    "researcher": { "effort": "medium" },
-    "writer": { "effort": "low" }
+    "worker": {
+      "effort": "medium"
+    },
+    "backend-dev": {
+      "effort": "medium"
+    },
+    "frontend-dev": {
+      "effort": "medium"
+    },
+    "researcher": {
+      "effort": "medium"
+    },
+    "writer": {
+      "effort": "low"
+    }
   },
   "models": {
     "claude": {},
@@ -24,12 +41,22 @@
   "mcpServers": {
     "ecc-memory": {
       "command": "node",
-      "args": ["{{ECC_ROOT}}/scripts/memory-mcp.mjs"],
-      "env": { "ECC_MEMORY_HARNESS": "{{HARNESS}}", "ECC_MEMORY_ALLOW_USER_SCOPE": "1" }
+      "args": [
+        "{{ECC_ROOT}}/scripts/memory-mcp.mjs"
+      ],
+      "env": {
+        "ECC_MEMORY_HARNESS": "{{HARNESS}}",
+        "ECC_MEMORY_ALLOW_USER_SCOPE": "1"
+      }
     },
     "sculta": {
       "command": "npx",
-      "args": ["-y", "-p", "sculta-3d", "sculta-mcp"]
+      "args": [
+        "-y",
+        "-p",
+        "sculta-3d",
+        "sculta-mcp"
+      ]
     }
   }
 }

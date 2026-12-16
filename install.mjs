@@ -4,6 +4,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { HARNESSES } from "./lib/harnesses.mjs";
 import { loadRoles } from "./lib/roles.mjs";
@@ -16,7 +17,7 @@ const COPY_EXCLUDE = new Set([".git", "node_modules", "backups", "state", "skill
 
 const { values: options } = parseArgs({
   options: {
-    harness: { type: "string", default: "detected" },
+    harness: { type: "string" },
     home: { type: "string", default: homedir() },
     "ecc-root": { type: "string" },
     "ecc-profile": { type: "string" },
@@ -35,6 +36,11 @@ const childEnv = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: pa
 const config = JSON.parse(readFileSync(path.join(REPO, "lynx.config.json"), "utf8"));
 const slash = (p) => p.replaceAll("\\", "/");
 const log = (message) => console.log(`${dryRun ? "[dry-run] " : ""}${message}`);
+
+function fail(message) {
+  console.error(message);
+  process.exit(64);
+}
 
 function spawnCommand(command, args, options = {}) {
   const base = { env: childEnv, encoding: "utf8", ...options };
@@ -114,15 +120,38 @@ function copyRepoToLynxHome() {
   cpSync(REPO, lynxHome, { recursive: true, force: true, filter: (source) => !COPY_EXCLUDE.has(path.basename(source)) });
 }
 
-function selectHarnesses() {
-  if (options.harness === "all") return config.harnesses;
-  if (options.harness !== "detected") {
-    const requested = options.harness.split(",").map((name) => name.trim());
-    const unknown = requested.filter((name) => !HARNESSES[name]);
-    if (unknown.length) throw new Error(`unknown harness: ${unknown.join(", ")}; choose from ${Object.keys(HARNESSES).join(", ")}`);
-    return requested;
-  }
-  return config.harnesses.filter((name) => existsSync(path.join(home, HARNESSES[name].home)) || available(HARNESSES[name].cli));
+const HARNESS_NAMES = Object.keys(HARNESSES);
+const INSTALLED_FILE = path.join(lynxHome, "installed.json");
+
+function parseHarnesses(answer) {
+  const requested = answer
+    .split(/[\s,]+/)
+    .filter(Boolean)
+    .map((item) => (/^\d+$/.test(item) ? HARNESS_NAMES[Number(item) - 1] : item.toLowerCase()));
+  const unknown = requested.filter((name) => !HARNESSES[name]);
+  if (unknown.length) fail(`unknown harness: ${unknown.join(", ")}; choose from ${HARNESS_NAMES.join(", ")}`);
+  return [...new Set(requested)];
+}
+
+async function askHarnesses() {
+  const found = (name) => existsSync(path.join(home, HARNESSES[name].home)) || available(HARNESSES[name].cli);
+  console.log("Which harnesses should get the setup?");
+  HARNESS_NAMES.forEach((name, index) => console.log(`  ${index + 1}. ${HARNESSES[name].label} (${name})${found(name) ? "  [found on this machine]" : ""}`));
+  const prompt = createInterface({ input: process.stdin, output: process.stdout });
+  const answer = await prompt.question("Numbers or names, comma-separated: ");
+  prompt.close();
+  return parseHarnesses(answer);
+}
+
+async function selectHarnesses() {
+  if (options.harness) return parseHarnesses(options.harness);
+  if (process.stdin.isTTY) return askHarnesses();
+  fail(`choose harnesses with --harness <list>, for example --harness omp,claude (available: ${HARNESS_NAMES.join(", ")})`);
+}
+
+function recordInstalled(selected) {
+  const previous = existsSync(INSTALLED_FILE) ? JSON.parse(readFileSync(INSTALLED_FILE, "utf8")).harnesses : [];
+  writeManaged(INSTALLED_FILE, `${JSON.stringify({ harnesses: [...new Set([...previous, ...selected])] }, null, 2)}\n`);
 }
 
 function rulesFor(harness) {
@@ -186,7 +215,7 @@ const EXTRAS = { antigravity: installAntigravityExtras, omp: installOmpExtras };
 
 function installEcc(selected) {
   const patch = path.join(REPO, "integrations", "memory-hooks", "ecc-memory-harness.patch");
-  if (!existsSync(eccRoot) && run("git", ["clone", "--depth", "1", ECC_REPO, eccRoot]) !== 0) throw new Error(`git clone ${ECC_REPO} failed`);
+  if (!existsSync(eccRoot) && run("git", ["clone", "--depth", "1", ECC_REPO, eccRoot]) !== 0) fail(`git clone ${ECC_REPO} failed`);
   if (existsSync(eccRoot)) {
     const applied = spawnSync("git", ["apply", "--reverse", "--check", patch], { cwd: eccRoot, stdio: "ignore" }).status === 0;
     const applies = !applied && spawnSync("git", ["apply", "--check", patch], { cwd: eccRoot, stdio: "ignore" }).status === 0;
@@ -209,8 +238,8 @@ function installSkills(selected) {
   if (status !== 0) process.exitCode = status;
 }
 
-const selected = selectHarnesses();
-if (!selected.length) throw new Error("no supported harness found; pass --harness <name> or --harness all");
+const selected = await selectHarnesses();
+if (!selected.length) fail("no harness chosen; nothing to install");
 log(`harnesses: ${selected.join(", ")}`);
 
 copyRepoToLynxHome();
@@ -226,6 +255,7 @@ for (const name of selected) {
   installMcp(name, harness);
   EXTRAS[name]?.();
 }
+recordInstalled(selected);
 if (!options["skip-ecc"]) installEcc(selected);
 if (!options["skip-skills"]) installSkills(selected);
 if (!dryRun) spawnSync(process.execPath, [path.join(lynxHome, "bin", "skills-index.mjs")], { stdio: "inherit", env: childEnv });

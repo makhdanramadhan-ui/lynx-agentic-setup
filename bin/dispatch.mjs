@@ -7,8 +7,15 @@ import { parseArgs } from "node:util";
 
 const LYNX_HOME = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CONFIG = JSON.parse(readFileSync(path.join(LYNX_HOME, "lynx.config.json"), "utf8"));
+const INSTALLED_FILE = path.join(LYNX_HOME, "installed.json");
+const INSTALLED = existsSync(INSTALLED_FILE) ? JSON.parse(readFileSync(INSTALLED_FILE, "utf8")).harnesses : [];
 const UNAVAILABLE = /quota|exhausted|rate.?limit|\b429\b|usage limit|limit reached|insufficient credits|not logged in|sign in again|log in again|unauthori[sz]ed|authenticat|ALL_ACCOUNTS_UNAVAILABLE/i;
 const USAGE = "usage: dispatch.mjs <role> <project-dir> <task-file> [--runtime <name>] [--model <id>]";
+
+function fail(message) {
+  console.error(message);
+  process.exit(64);
+}
 
 const RUNTIMES = {
   claude: { cli: "claude", args: ({ role, prompt, model, taskFile }) => ["-p", "--add-dir", LYNX_HOME, path.dirname(taskFile), "--agent", role, "--permission-mode", "acceptEdits", ...(model ? ["--model", model] : []), prompt] },
@@ -26,16 +33,10 @@ const { values: options, positionals } = parseArgs({
   options: { runtime: { type: "string" }, model: { type: "string" } },
 });
 const [role, projectDir, taskSource] = positionals;
-if (!role || !projectDir || !taskSource) {
-  console.error(USAGE);
-  process.exit(64);
-}
+if (!role || !projectDir || !taskSource) fail(USAGE);
 
 const roleFile = path.join(LYNX_HOME, "roles", `${role}.md`);
-if (!existsSync(roleFile)) {
-  console.error(`unknown role ${role}; roles live in ${path.dirname(roleFile)}`);
-  process.exit(64);
-}
+if (!existsSync(roleFile)) fail(`unknown role ${role}; roles live in ${path.dirname(roleFile)}`);
 
 const dir = path.resolve(projectDir);
 const taskFile = path.resolve(taskSource);
@@ -69,12 +70,15 @@ function modelFor(runtime) {
   return models[role] ?? models["*"];
 }
 
+const usable = (name) => (name === "t3" || INSTALLED.includes(name)) && available(RUNTIMES[name].cli);
+
 function runtimeChain() {
   if (options.runtime) {
-    if (!RUNTIMES[options.runtime]) throw new Error(`unknown runtime ${options.runtime}; choose from ${Object.keys(RUNTIMES).join(", ")}`);
+    if (!RUNTIMES[options.runtime]) fail(`unknown runtime ${options.runtime}; choose from ${Object.keys(RUNTIMES).join(", ")}`);
+    if (!usable(options.runtime)) fail(`runtime ${options.runtime} is not set up; run: node ${slash(path.join(LYNX_HOME, "install.mjs"))} --harness ${options.runtime}`);
     return [options.runtime];
   }
-  return (CONFIG.roles[role]?.runtimes ?? CONFIG.dispatch.runtimes).filter((name) => RUNTIMES[name] && available(RUNTIMES[name].cli));
+  return (CONFIG.roles[role]?.runtimes ?? CONFIG.dispatch.runtimes).filter((name) => RUNTIMES[name] && usable(name));
 }
 
 function runOnce(runtime) {
@@ -106,7 +110,7 @@ function runOnce(runtime) {
 
 const chain = runtimeChain();
 if (!chain.length) {
-  console.error("no dispatch runtime is installed; install one of the CLIs listed in lynx.config.json dispatch.runtimes");
+  console.error(`no dispatch runtime is set up; installed harnesses: ${INSTALLED.join(", ") || "none"}. Run install.mjs --harness <name> first`);
   process.exit(69);
 }
 

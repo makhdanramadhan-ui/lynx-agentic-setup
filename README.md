@@ -1,6 +1,6 @@
 # LyNx Agentic Setup
 
-One agent setup for every coding harness: the same global rules, the same five role agents, the same shared memory, the same MCP tools, and the same 300+ skills in Claude Code, Codex, Gemini CLI, Antigravity, OpenCode, Cursor, Qwen Code, and Oh My Pi. Any harness can lead, and any harness can run a subagent for another one.
+One agent setup that works in any coding harness: the same global rules, the same five role agents, the same shared memory, the same MCP tools, and the same 300+ skills. Supported harnesses are Claude Code, Codex, Gemini CLI, Antigravity, OpenCode, Cursor, Qwen Code, and Oh My Pi; you choose which ones get it. Any installed harness can lead, and any installed harness can run a subagent for another one.
 
 The source of truth lives in plain Markdown and one JSON file. The installer renders it into each harness's native format, so nothing is maintained twice.
 
@@ -38,9 +38,9 @@ flowchart LR
 ```
 
 1. **Rules.** `core/AGENTS.md` (global rules) and `core/orchestrator.md` (how to lead a team) are written into each harness's global instruction file inside a managed block, so your own content in that file is kept.
-2. **Role agents.** `worker`, `backend-dev`, `frontend-dev`, `researcher`, and `writer` are rendered as native subagents for every harness, each with `core/subagent-rules.md` appended. Any orchestrator calls them with its own subagent tool.
+2. **Role agents.** `worker`, `backend-dev`, `frontend-dev`, `researcher`, and `writer` are rendered as native subagents for every harness you install, each with `core/subagent-rules.md` appended. Any orchestrator calls them with its own subagent tool.
 3. **Cross-harness dispatch.** `bin/dispatch.mjs` runs a role headlessly on another harness, for example a Claude Code session handing a task to Antigravity or Codex. When a runtime fails with a quota, rate-limit, or login error, the next runtime in the chain takes over.
-4. **Memory.** The `ecc-memory` MCP server is registered in every harness, so a fact saved in one harness is found in all the others. On OMP and Antigravity, hooks also inject relevant memories and matching skills into each prompt and grow new skills from repeated work.
+4. **Memory.** The `ecc-memory` MCP server is registered in every installed harness, so a fact saved in one is found in all the others. On OMP and Antigravity, hooks also inject relevant memories and matching skills into each prompt and grow new skills from repeated work.
 5. **Skills.** Every skill in `skills/manifest.tsv` is installed for each selected harness through the [`skills`](https://skills.sh) CLI, and `bin/skills-index.mjs` builds one searchable index across all skill folders.
 
 ## Supported harnesses
@@ -75,13 +75,15 @@ Requirements: Node.js 22 or newer, Git, and at least one supported harness.
 ```bash
 git clone https://github.com/makhdanramadhan-ui/lynx-agentic-setup.git ~/.lynx-agentic
 cd ~/.lynx-agentic
-node install.mjs --dry-run   # show every change without writing anything
-node install.mjs             # install into every harness found on this machine
+node install.mjs                       # asks which harnesses to set up
+node install.mjs --harness omp,claude  # or name them directly
 ```
+
+Run without `--harness`, the installer lists every supported harness, marks the ones it finds on the machine, and installs only the ones you pick. Nothing is installed into a harness you did not choose. To add another harness later, run it again with that harness; earlier choices are kept in `~/.lynx-agentic/installed.json`.
 
 | Flag | Effect |
 |---|---|
-| `--harness <list>` | `detected` (default), `all`, or a comma-separated list such as `claude,antigravity,omp` |
+| `--harness <list>` | Comma-separated names or list numbers, for example `omp,antigravity` or `1,4`; required when the installer cannot ask (no terminal) |
 | `--dry-run` | Print every action without changing anything |
 | `--skip-skills` | Skip skill installation |
 | `--skip-ecc` | Skip the ECC clone, memory patch, and OMP plugin |
@@ -110,7 +112,7 @@ node ~/.lynx-agentic/bin/dispatch.mjs <role> <project-dir> <task-file> [--runtim
 | `omp` | `omp -p --append-system-prompt <role file>` |
 | `t3` | `integrations/t3/t3-dispatch.mjs`: a visible T3 Code thread with Antigravity account rotation and a stall watchdog |
 
-Without `--runtime`, the chain in `lynx.config.json` (`dispatch.runtimes`, or `roles.<role>.runtimes`) is tried in order, skipping CLIs that are not installed. The subagent's reply streams to stdout, so an orchestrator can run several dispatch jobs in parallel as background commands.
+Only harnesses you installed can run a role (plus `t3`, which needs no native agents). Without `--runtime`, the chain in `lynx.config.json` (`dispatch.runtimes`, or `roles.<role>.runtimes`) is tried in order, skipping harnesses you did not install. The subagent's reply streams to stdout, so an orchestrator can run several dispatch jobs in parallel as background commands.
 
 ## Configuration
 
@@ -118,11 +120,10 @@ Without `--runtime`, the chain in `lynx.config.json` (`dispatch.runtimes`, or `r
 
 | Key | Purpose |
 |---|---|
-| `harnesses` | Harnesses that `--harness all` and detection consider |
 | `dispatch.runtimes`, `dispatch.timeoutMinutes` | Default runtime chain and per-run timeout |
 | `roles.<role>.effort`, `roles.<role>.runtimes` | Reasoning effort and an optional per-role runtime chain |
 | `models.<harness>.<role>` | Model per harness and role; `*` sets a harness-wide default. Unset means the harness's own default (`inherit`) |
-| `mcpServers` | MCP servers registered in every harness; `{{ECC_ROOT}}` and `{{HARNESS}}` are filled in per harness |
+| `mcpServers` | MCP servers registered in every installed harness; `{{ECC_ROOT}}` and `{{HARNESS}}` are filled in per harness |
 
 Environment variables: `ECC_ROOT` (default `~/ECC`), `LYNX_AGENTIC_HOME` (default `~/.lynx-agentic`), `ECC_OBSERVER_MODEL` (model the skill-evolution observer uses through `omp`), `ECC_BASH` (Git Bash path for ECC shell hooks on Windows), `T3_PRO_INSTANCES` and `T3_STALL_MINUTES` (T3 runtime), `OFFICE_AUTHOR` (author metadata the `writer` sets).
 
